@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 from ultralytics import YOLO
 import dlib
-import os
+from pathlib import Path
 from dataclasses import dataclass
 
 @dataclass
@@ -15,15 +15,12 @@ class DetectionResult:
 
 class FaceDetector:
     def __init__(self):
-        # Load YOLOv8 face model
-        print("Loading YOLOv8s face model...")
-        self.yolo = YOLO("yolov8n-face.pt")
-        
-        # Load dlib shape predictor
-        predictor_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'models', 'shape_predictor_68_face_landmarks.dat')
-        if not os.path.exists(predictor_path):
+        backend_dir = Path(__file__).resolve().parents[1]
+        predictor_path = backend_dir / "models" / "shape_predictor_68_face_landmarks.dat"
+        if not predictor_path.is_file():
             raise RuntimeError(f"Shape predictor not found at {predictor_path}. Run setup.sh.")
-        self.predictor = dlib.shape_predictor(predictor_path)
+        self.yolo = YOLO(str(backend_dir / "yolov8n-face.pt"))
+        self.predictor = dlib.shape_predictor(str(predictor_path))
 
     def detect(self, frame: np.ndarray) -> list[DetectionResult]:
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
