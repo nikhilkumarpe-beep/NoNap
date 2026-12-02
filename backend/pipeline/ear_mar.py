@@ -7,8 +7,9 @@ def compute_ear(eye_landmarks) -> float:
     # Compute Euclidean distance between horizontal eye landmarks
     C = dist.euclidean(eye_landmarks[0], eye_landmarks[3])
     # EAR equation
-    ear = (A + B) / (2.0 * C)
-    return ear
+    if C == 0:
+        raise ValueError("Eye landmarks have no horizontal separation")
+    return (A + B) / (2.0 * C)
 
 def compute_mar(mouth_landmarks) -> float:
     # For dlib 68, top lip (62->index 62-48=14 in mouth slice), bottom lip (66->18)

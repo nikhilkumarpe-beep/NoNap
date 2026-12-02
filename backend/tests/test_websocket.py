@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 from fastapi.testclient import TestClient
 
-from main import app
+from main import MAX_FRAME_BYTES, MAX_JSON_FRAME_CHARS, app
 
 
 class DetectionWebSocketTest(unittest.TestCase):
@@ -17,6 +17,10 @@ class DetectionWebSocketTest(unittest.TestCase):
             self.assertTrue(ok)
             frame = jpeg.tobytes()
             with client.websocket_connect('/detection') as socket:
+                socket.send_bytes(b'x' * (MAX_FRAME_BYTES + 1))
+                self.assertEqual(socket.receive_json()['error'], 'Image frame is too large')
+                socket.send_json({'frame': 'x' * MAX_JSON_FRAME_CHARS})
+                self.assertEqual(socket.receive_json()['error'], 'Image frame is too large')
                 socket.send_json({'frame': ''})
                 self.assertEqual(socket.receive_json()['error'], 'Invalid image frame')
                 socket.send_bytes(b'not an image')
