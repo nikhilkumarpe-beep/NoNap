@@ -6,10 +6,9 @@ import * as Haptics from 'expo-haptics';
 import { db } from '../services/DatabaseService';
 import { useNavigation } from '@react-navigation/native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import { Audio } from 'expo-av';
 
 // Fallback for modules that might not be installed yet
-let Audio: any;
-try { Audio = require('expo-av').Audio; } catch (e) {}
 let MaterialCommunityIcons: any;
 try { MaterialCommunityIcons = require('@expo/vector-icons').MaterialCommunityIcons; } catch (e) {
   MaterialCommunityIcons = ({ name, size, color }: any) => <View style={{ width: size, height: size, backgroundColor: color }} />;
@@ -19,8 +18,9 @@ export default function PersonalDashboard() {
   const { ear, mar, state, isConnected, sendFrame } = useDetection();
   const navigation = useNavigation<any>();
   const [permission, requestPermission] = useCameraPermissions();
-  const cameraRef = useRef<any>(null);
-  const [isProcessing, setIsProcessing] = useState(false);
+  const cameraRef = useRef<CameraView>(null);
+  const captureInProgress = useRef(false);
+  const [cameraReady, setCameraReady] = useState(false);
 
   useEffect(() => {
     if (!permission) {
@@ -29,37 +29,38 @@ export default function PersonalDashboard() {
   }, [permission]);
 
   useEffect(() => {
-    if (state === 'DROWSY') {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      playAlarm();
-      db.logAlert({ driverId: 'me', type: 'DROWSY' });
-    }
-  }, [state]);
+    if (state !== 'DROWSY') return;
 
-  const playAlarm = async () => {
-    if (!Audio) return;
-    try {
-      // NOTE: alarm.mp3 is currently missing from assets. 
-      // Commenting out to prevent build errors.
-      /*
-      const alarmAsset = require('../../assets/alarm.mp3');
-      const { sound } = await Audio.Sound.createAsync(alarmAsset);
+    let active = true;
+    let sound: Audio.Sound | undefined;
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(console.warn);
+    db.logAlert({ driverId: 'me', type: 'DROWSY' });
+
+    const playAlarm = async () => {
+      const alarm = await Audio.Sound.createAsync(require('../../assets/drowsiness-alarm.wav'));
+      if (!active) {
+        await alarm.sound.unloadAsync();
+        return;
+      }
+      sound = alarm.sound;
       await sound.playAsync();
-      setTimeout(() => { sound.unloadAsync(); }, 3000);
-      */
-      console.log("DROWSY ALERT: Alarm sound would play here (asset missing)");
-    } catch (error) {
-      console.log("Alarm sound failed to load", error);
-    }
-  };
+    };
+
+    playAlarm().catch((error) => console.warn('Could not play drowsiness alarm', error));
+    return () => {
+      active = false;
+      sound?.unloadAsync().catch(console.warn);
+    };
+  }, [state]);
 
   // Real-time processing loop
   useEffect(() => {
-    if (!isConnected || !permission?.granted) return;
+    if (!isConnected || !permission?.granted || !cameraReady) return;
+    let active = true;
 
     const interval = setInterval(async () => {
-      if (cameraRef.current && !isProcessing) {
-        setIsProcessing(true);
+      if (cameraRef.current && !captureInProgress.current) {
+        captureInProgress.current = true;
         try {
           const photo = await cameraRef.current.takePictureAsync({
             quality: 0.3,
@@ -67,19 +68,22 @@ export default function PersonalDashboard() {
             skipProcessing: true,
           });
 
-          if (photo.base64) {
+          if (active && photo?.base64) {
             sendFrame(photo.base64);
           }
         } catch (e) {
           console.log("Processing error", e);
         } finally {
-          setIsProcessing(false);
+          captureInProgress.current = false;
         }
       }
     }, 200); // 5 FPS for mobile to balance performance
 
-    return () => clearInterval(interval);
-  }, [isConnected, permission]);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [isConnected, permission?.granted, cameraReady]);
 
   const statusColor = state === 'ALERT' ? colors.success : state === 'CAUTION' ? colors.caution : colors.danger;
 
@@ -108,6 +112,7 @@ export default function PersonalDashboard() {
         {permission?.granted ? (
           <CameraView 
             ref={cameraRef}
+            onCameraReady={() => setCameraReady(true)}
             style={StyleSheet.absoluteFill} 
             facing="front"
           />

@@ -72,8 +72,13 @@ async def detection_socket(websocket: WebSocket):
             else:
                 continue
 
-            encoded = np.frombuffer(frame_bytes, dtype=np.uint8)
-            frame = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+            frame = None
+            if frame_bytes:
+                try:
+                    encoded = np.frombuffer(frame_bytes, dtype=np.uint8)
+                    frame = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+                except cv2.error:
+                    logger.debug("Could not decode incoming image frame", exc_info=True)
             if frame is None:
                 await websocket.send_json({"state": "UNKNOWN", "error": "Invalid image frame"})
                 continue

@@ -21,7 +21,7 @@ export const useDetectionStore = create<DetectionState>((set) => ({
   ear: 0,
   mar: 0,
   fatigue_prob: 0,
-  state: 'ALERT',
+  state: 'UNKNOWN',
   blink_count: 0,
   yawn_count: 0,
   fps: 0,
@@ -46,7 +46,8 @@ export const useDetection = () => {
   const ws = useRef<WebSocket | null>(null);
 
   useEffect(() => {
-    let timeoutId: NodeJS.Timeout;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false;
     let reconnectDelay = 1000;
 
     const connect = () => {
@@ -68,6 +69,7 @@ export const useDetection = () => {
 
       ws.current.onclose = () => {
         store.setConnected(false);
+        if (disposed) return;
         // Reconnect with exponential backoff
         timeoutId = setTimeout(() => {
           reconnectDelay = Math.min(reconnectDelay * 2, 30000);
@@ -79,10 +81,17 @@ export const useDetection = () => {
     connect();
 
     return () => {
+      disposed = true;
       clearTimeout(timeoutId);
-      if (ws.current) {
-        ws.current.close();
+      const socket = ws.current;
+      ws.current = null;
+      if (socket) {
+        socket.onopen = null;
+        socket.onmessage = null;
+        socket.onclose = null;
+        socket.close();
       }
+      store.setConnected(false);
     };
   }, []);
 
