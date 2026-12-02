@@ -2,6 +2,7 @@
 
 Run from the backend directory with: python -m uvicorn main:app --host 0.0.0.0 --port 8765
 """
+import asyncio
 import base64
 import json
 import logging
@@ -10,6 +11,7 @@ import time
 import cv2
 import numpy as np
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from starlette.concurrency import run_in_threadpool
 
 from pipeline.alert_engine import generate_alert_payload
 from pipeline.clahe import enhance
@@ -24,11 +26,15 @@ logger = logging.getLogger("nonap")
 app = FastAPI(title="NoNap Inference API", version="1.0.0")
 detector = None
 detector_error = None
+MAX_FRAME_BYTES = 4 * 1024 * 1024
+MAX_JSON_FRAME_CHARS = 4 * ((MAX_FRAME_BYTES + 2) // 3) + 128
+MAX_FRAME_PIXELS = 16_000_000
 
 
 @app.on_event("startup")
 def load_models():
     global detector, detector_error
+    app.state.inference_lock = asyncio.Lock()
     try:
         detector = FaceDetector()
         detector_error = None
@@ -47,6 +53,21 @@ def health():
     }
 
 
+def decode_frame(frame_bytes):
+    if frame_bytes:
+        try:
+            encoded = np.frombuffer(frame_bytes, dtype=np.uint8)
+            return cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+        except cv2.error:
+            logger.debug("Could not decode incoming image frame", exc_info=True)
+    return None
+
+
+def detect_frame(frame):
+    enhanced_frame, lighting = enhance(frame)
+    return detector.detect(enhanced_frame), lighting
+
+
 @app.websocket("/detection")
 async def detection_socket(websocket: WebSocket):
     await websocket.accept()
@@ -62,6 +83,9 @@ async def detection_socket(websocket: WebSocket):
             if message.get("bytes") is not None:
                 frame_bytes = message["bytes"]
             elif message.get("text") is not None:
+                if len(message["text"]) > MAX_JSON_FRAME_CHARS:
+                    await websocket.send_json({"state": "UNKNOWN", "error": "Image frame is too large"})
+                    continue
                 # The Expo client currently sends {"frame": "<base64>"} as JSON.
                 try:
                     payload_in = json.loads(message["text"])
@@ -72,10 +96,16 @@ async def detection_socket(websocket: WebSocket):
             else:
                 continue
 
-            encoded = np.frombuffer(frame_bytes, dtype=np.uint8)
-            frame = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+            if len(frame_bytes) > MAX_FRAME_BYTES:
+                await websocket.send_json({"state": "UNKNOWN", "error": "Image frame is too large"})
+                continue
+            frame = await run_in_threadpool(decode_frame, frame_bytes)
             if frame is None:
                 await websocket.send_json({"state": "UNKNOWN", "error": "Invalid image frame"})
+                continue
+
+            if frame.shape[0] * frame.shape[1] > MAX_FRAME_PIXELS:
+                await websocket.send_json({"state": "UNKNOWN", "error": "Image resolution is too large"})
                 continue
 
             now = time.perf_counter()
@@ -83,7 +113,6 @@ async def detection_socket(websocket: WebSocket):
             fps = 1.0 / elapsed if elapsed > 0 else 0.0
             previous_frame_time = now
 
-            enhanced_frame, lighting = enhance(frame)
             if detector is None:
                 await websocket.send_json({
                     "state": "UNKNOWN",
@@ -95,7 +124,8 @@ async def detection_socket(websocket: WebSocket):
                 })
                 continue
 
-            detections = detector.detect(enhanced_frame)
+            async with app.state.inference_lock:
+                detections, lighting = await run_in_threadpool(detect_frame, frame)
             if not detections:
                 await websocket.send_json({
                     "state": "UNKNOWN",
@@ -110,7 +140,14 @@ async def detection_socket(websocket: WebSocket):
                 continue
 
             face = max(detections, key=lambda item: item.confidence)
-            ear, mar = calculate(face.landmarks_68)
+            try:
+                ear, mar = calculate(face.landmarks_68)
+            except ValueError:
+                await websocket.send_json({
+                    "state": "UNKNOWN", "error": "Invalid facial landmarks",
+                    "ear": 0.0, "mar": 0.0, "bbox": [], "landmarks": [],
+                })
+                continue
             state = state_machine.update(ear, mar)
             fatigue_prob = analyzer.analyze(face.eye_roi, face.mouth_roi, ear, mar)
             fatigue_prob = analyzer.get_final_score(fatigue_prob, ear, mar)
