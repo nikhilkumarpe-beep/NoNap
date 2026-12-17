@@ -2,8 +2,6 @@
 
 Run from the backend directory with: python -m uvicorn main:app --host 0.0.0.0 --port 8765
 """
-import base64
-import json
 import logging
 import time
 
@@ -11,6 +9,7 @@ import cv2
 import numpy as np
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
+from frame_input import MAX_BYTES, MAX_PIXELS, read_frame
 from pipeline.alert_engine import generate_alert_payload
 from pipeline.clahe import enhance
 from pipeline.detector import FaceDetector
@@ -42,9 +41,17 @@ def health():
     return {
         "status": "ok" if detector is not None else "degraded",
         "detector_ready": detector is not None,
-        "detector_error": detector_error,
+        "detector_error": "Model initialization failed" if detector_error else None,
+        "frame_limits": {"bytes": MAX_BYTES, "pixels": MAX_PIXELS},
         "fatigue_model": "EAR/MAR fallback (ViT weights not configured)",
     }
+
+
+@app.get("/ready")
+def ready():
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(health(), status_code=200 if detector is not None else 503)
 
 
 @app.websocket("/detection")
@@ -59,21 +66,15 @@ async def detection_socket(websocket: WebSocket):
             message = await websocket.receive()
             if message.get("type") == "websocket.disconnect":
                 break
-            if message.get("bytes") is not None:
-                frame_bytes = message["bytes"]
-            elif message.get("text") is not None:
-                # The Expo client currently sends {"frame": "<base64>"} as JSON.
-                try:
-                    payload_in = json.loads(message["text"])
-                    frame_bytes = base64.b64decode(payload_in["frame"], validate=True)
-                except (ValueError, KeyError, TypeError, json.JSONDecodeError):
-                    await websocket.send_json({"state": "UNKNOWN", "error": "Expected JPEG bytes or JSON with a base64 frame"})
-                    continue
-            else:
+            try:
+                frame_bytes = read_frame(message)
+                encoded = np.frombuffer(frame_bytes, dtype=np.uint8)
+                frame = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+            except ValueError as exc:
+                await websocket.send_json({"state": "UNKNOWN", "error": str(exc)})
                 continue
-
-            encoded = np.frombuffer(frame_bytes, dtype=np.uint8)
-            frame = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+            except cv2.error:
+                frame = None
             if frame is None:
                 await websocket.send_json({"state": "UNKNOWN", "error": "Invalid image frame"})
                 continue

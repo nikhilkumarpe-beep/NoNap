@@ -129,3 +129,7 @@ This repository is a fork of [priyadharshiniep05/NoNap](https://github.com/priya
 **Nikhil Kumar PE**
 
 [GitHub profile](https://github.com/nikhilkumarpe-beep)
+
+### Inference readiness and input limits
+
+Use GET `/ready` for readiness (503 until the face detector loads). GET `/health` remains available for diagnostics. Neither endpoint certifies detection accuracy. The WebSocket accepts JPEG bytes or a JSON frame containing base64 JPEG, up to 2 MiB decoded file size and 3,686,400 pixels. Rejected frames return UNKNOWN. Set a transport limit too, for example `--ws-max-size 3000000` with Uvicorn's websockets backend. From backend, run `python -m unittest test_frame_input` with Pillow installed. These checks do not exercise model weights or the camera.
