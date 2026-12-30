@@ -1,28 +1,35 @@
-#!/bin/bash
-# Restart all NoNap services with proper logging
-PROJECT_ROOT=$(pwd)
+#!/usr/bin/env bash
+# Run one managed backend alongside Expo. Leave other processes alone.
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$root"
+if [[ ! -x backend/.venv/bin/python || ! -x app/node_modules/.bin/expo ]]; then
+  echo "Missing dependencies. Run bash scripts/setup.sh first." >&2
+  exit 1
+fi
 
-echo "Stopping existing NoNap services..."
-pkill -f "uvicorn" || true
-pkill -f "next-server" || true
-pkill -f "expo" || true
+backend/.venv/bin/python -c 'import socket; s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", 8765)); s.close()' || { echo "Port 8765 is unavailable." >&2; exit 1; }
 
-echo "1. Starting Backend (Port 8765)..."
-cd "$PROJECT_ROOT/backend"
-source .venv/bin/activate 2>/dev/null || echo "Virtualenv not found, using system python"
-python3 main.py > backend.log 2>&1 &
+bash start_services.sh &
+backend_pid=$!
+cleanup() {
+  kill "$backend_pid" 2>/dev/null || true
+  wait "$backend_pid" 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 
-echo "2. Starting Website (Port 3000)..."
-cd "$PROJECT_ROOT/website"
-npm run dev > website.log 2>&1 &
-
-echo "3. Starting App (Expo)..."
-cd "$PROJECT_ROOT/app"
-npx expo start --clear > expo.log 2>&1 &
-
-echo "------------------------------------------------"
-echo "All services initiated. Check logs for details:"
-echo "- Backend: backend/backend.log"
-echo "- Website: website/website.log"
-echo "- App: app/expo.log"
-echo "------------------------------------------------"
+for attempt in {1..90}; do
+  if ! kill -0 "$backend_pid" 2>/dev/null; then
+    echo "Backend exited. Check the logs above and port 8765." >&2
+    exit 1
+  fi
+  if curl -fs --max-time 2 http://127.0.0.1:8765/ready >/dev/null; then
+    cd app
+    npm start
+    exit 0
+  fi
+  sleep 1
+done
+echo "Backend did not become ready. Check model files and startup logs." >&2
+exit 1

@@ -14,13 +14,14 @@ def stream_webcam():
         return
 
     # Thread-safe state and frame sharing
-    current_state = {"state": "ALERT", "ear": 0.0, "mar": 0.0, "bbox": [], "landmarks": []}
+    latest = {"state": "UNKNOWN"}
     frame_queue = queue.Queue(maxsize=1)
     running = True
 
     # Run WebSocket client in a thread with reconnection logic
     def ws_thread():
         async def connect():
+            nonlocal latest
             uri = "ws://localhost:8765/detection"
             while running:
                 try:
@@ -34,16 +35,14 @@ def stream_webcam():
                                 _, buffer = cv2.imencode('.jpg', frame)
                                 await websocket.send(buffer.tobytes())
                                 
-                                # Receive and update state
-                                try:
-                                    resp = await asyncio.wait_for(websocket.recv(), timeout=0.1)
-                                    data = json.loads(resp)
-                                    current_state.update(data)
-                                except asyncio.TimeoutError:
-                                    pass 
+                                # A timeout invalidates this connection. Never treat a
+                                # delayed reply as the result of a subsequent frame.
+                                response = await asyncio.wait_for(websocket.recv(), timeout=2)
+                                latest = json.loads(response)
                             else:
                                 await asyncio.sleep(0.01)
                 except Exception as e:
+                    latest = {"state": "UNKNOWN"}
                     print(f"WS Connection lost ({e}). Retrying in 2s...")
                     await asyncio.sleep(2)
                 
@@ -71,6 +70,7 @@ def stream_webcam():
             # Create display copy with overlays
             display_frame = processed_frame.copy()
             
+            current_state = latest
             # Draw Face Bounding Box
             bbox = current_state.get("bbox", [])
             if len(bbox) == 4:

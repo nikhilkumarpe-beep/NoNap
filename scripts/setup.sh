@@ -23,8 +23,8 @@ fi
 
 echo "Setting up Expo app..."
 cd "$ROOT_DIR/app"
-npm ci
+npm ci --legacy-peer-deps
 
 echo "Setup complete."
-echo "Start backend: cd backend && .venv/bin/python -m uvicorn main:app --host 0.0.0.0 --port 8765"
+echo "Start backend: bash start_services.sh"
 echo "Start app:     cd app && npm start"

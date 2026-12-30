@@ -11,4 +11,4 @@ if [ ! -x "$PYTHON" ]; then
 fi
 
 cd "$ROOT_DIR/backend"
-exec "$PYTHON" -m uvicorn main:app --host 0.0.0.0 --port 8765
+exec "$PYTHON" -m uvicorn main:app --host 0.0.0.0 --port 8765 --ws-max-size 3000000

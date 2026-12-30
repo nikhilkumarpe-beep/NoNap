@@ -21,7 +21,11 @@ jobs:
         working-directory: backend
         run: |
           python -m pip install "$(grep '^Pillow==' requirements.txt)"
-          python -m unittest -v test_frame_input
+          python -m unittest -v test_frame_input test_landmarks
+      - name: Check launcher syntax
+        run: for script in *.sh scripts/*.sh; do bash -n "$script" || exit 1; done
+      - name: Check Expo startup and backend cleanup
+        run: bash scripts/test_launch.sh
       - name: Install mobile dependencies
         working-directory: app
         run: npm ci --legacy-peer-deps

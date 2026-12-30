@@ -1,40 +1,27 @@
-from scipy.spatial import distance as dist
+"""Measure dlib landmarks, distinguishing closed eyes from missing geometry."""
+from math import dist, isfinite
+
+
+def ratio(opening: float, width: float) -> float:
+    if width <= 0 or not isfinite(width) or not isfinite(opening):
+        raise ValueError("Invalid landmark geometry")
+    return opening / width
+
 
 def compute_ear(eye_landmarks) -> float:
-    # Compute Euclidean distances between vertical eye landmarks
-    A = dist.euclidean(eye_landmarks[1], eye_landmarks[5])
-    B = dist.euclidean(eye_landmarks[2], eye_landmarks[4])
-    # Compute Euclidean distance between horizontal eye landmarks
-    C = dist.euclidean(eye_landmarks[0], eye_landmarks[3])
-    # EAR equation
-    ear = (A + B) / (2.0 * C)
-    return ear
+    a, b, c, d, e, f = eye_landmarks
+    return ratio((dist(b, f) + dist(c, e)) / 2, dist(a, d))
+
 
 def compute_mar(mouth_landmarks) -> float:
-    # For dlib 68, top lip (62->index 62-48=14 in mouth slice), bottom lip (66->18)
-    # left corner (48->0), right corner (54->6)
-    # The mouth landmarks are from 48 to 67.
-    A = dist.euclidean(mouth_landmarks[14], mouth_landmarks[18]) # 62 and 66
-    C = dist.euclidean(mouth_landmarks[0], mouth_landmarks[6]) # 48 and 54
-    mar = A / C if C > 0 else 0
-    return mar
+    # Inner lip gap (62, 66) divided by mouth width (48, 54).
+    return ratio(dist(mouth_landmarks[14], mouth_landmarks[18]),
+                 dist(mouth_landmarks[0], mouth_landmarks[6]))
+
 
 def calculate(landmarks) -> tuple[float, float]:
-    """
-    Compute EAR and MAR based on 68 dlib landmarks.
-    Return (ear, mar) rounded to 4 decimal places.
-    """
-    if len(landmarks) < 68:
-        return 0.0, 0.0
-
-    left_eye = landmarks[36:42]
-    right_eye = landmarks[42:48]
-    mouth = landmarks[48:68]
-
-    left_ear = compute_ear(left_eye)
-    right_ear = compute_ear(right_eye)
-    
-    ear = (left_ear + right_ear) / 2.0
-    mar = compute_mar(mouth)
-
-    return round(ear, 4), round(mar, 4)
+    if len(landmarks) != 68:
+        raise ValueError("Expected 68 facial landmarks")
+    left = compute_ear(landmarks[36:42])
+    right = compute_ear(landmarks[42:48])
+    return round((left + right) / 2, 4), round(compute_mar(landmarks[48:68]), 4)

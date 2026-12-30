@@ -67,13 +67,13 @@ bash scripts/setup.sh
 
 The script installs backend dependencies, downloads the dlib landmark predictor, and installs the app dependencies using the committed lockfile.
 
-If setup fails on your platform, follow the steps manually.
+After setup, run `bash restart_all.sh` to start the backend and Expo together. Stop any previous NoNap session first. The launcher waits for detector readiness before starting Expo and stops its own backend on exit. It requires curl. For separate terminals, follow the steps below.
 
 ### Start the backend
 
 ```bash
 cd backend
-.venv/bin/python -m uvicorn main:app --host 0.0.0.0 --port 8765
+.venv/bin/python -m uvicorn main:app --host 0.0.0.0 --port 8765 --ws-max-size 3000000
 ```
 
 Check health at `http://127.0.0.1:8765/health`.
@@ -132,4 +132,4 @@ This repository is a fork of [priyadharshiniep05/NoNap](https://github.com/priya
 
 ### Inference readiness and input limits
 
-Use GET `/ready` for readiness (503 until the face detector loads). GET `/health` remains available for diagnostics. Neither endpoint certifies detection accuracy. The WebSocket accepts JPEG bytes or a JSON frame containing base64 JPEG, up to 2 MiB decoded file size and 3,686,400 pixels. Each message must end at the JPEG end marker. Rejected frames return UNKNOWN. The server closes idle cameras after 30 seconds without a message (code 1001). Reconnect when capture resumes. Set a transport limit too, for example `--ws-max-size 3000000` with Uvicorn's websockets backend. From backend, run `python -m unittest test_frame_input` with Pillow installed. These checks do not exercise model weights or the camera.
+Use GET `/ready` for readiness (503 until the face detector loads). GET `/health` remains available for diagnostics. Neither endpoint certifies detection accuracy. The WebSocket accepts JPEG bytes or a JSON frame containing base64 JPEG, up to 2 MiB decoded file size and 3,686,400 pixels. Each message must end at the JPEG end marker. Rejected frames return UNKNOWN. The server closes idle cameras after 30 seconds without a message (code 1001). Reconnect when capture resumes. Set a transport limit too, for example `--ws-max-size 3000000` with Uvicorn's websockets backend. From backend, run `python -m unittest test_frame_input test_landmarks` with Pillow installed. These checks do not exercise model weights or the camera.

@@ -111,7 +111,14 @@ async def detection_socket(websocket: WebSocket):
                 continue
 
             face = max(detections, key=lambda item: item.confidence)
-            ear, mar = calculate(face.landmarks_68)
+            try:
+                ear, mar = calculate(face.landmarks_68)
+            except ValueError:
+                await websocket.send_json({
+                    "state": "UNKNOWN", "error": "Unusable face landmarks",
+                    "bbox": [], "landmarks": [],
+                })
+                continue
             state = state_machine.update(ear, mar)
             fatigue_prob = analyzer.analyze(face.eye_roi, face.mouth_roi, ear, mar)
             fatigue_prob = analyzer.get_final_score(fatigue_prob, ear, mar)
