@@ -17,6 +17,11 @@ jobs:
           node-version: "20"
       - name: Check Python syntax
         run: python -m compileall -q backend
+      - name: Test camera input and session cleanup
+        working-directory: backend
+        run: |
+          python -m pip install "$(grep '^Pillow==' requirements.txt)"
+          python -m unittest -v test_frame_input
       - name: Install mobile dependencies
         working-directory: app
         run: npm ci --legacy-peer-deps

@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
-from frame_input import MAX_BYTES, MAX_PIXELS, read_frame
+from frame_input import MAX_BYTES, MAX_PIXELS, read_frame, receive_frame
 from pipeline.alert_engine import generate_alert_payload
 from pipeline.clahe import enhance
 from pipeline.detector import FaceDetector
@@ -63,7 +63,7 @@ async def detection_socket(websocket: WebSocket):
 
     try:
         while True:
-            message = await websocket.receive()
+            message = await receive_frame(websocket)
             if message.get("type") == "websocket.disconnect":
                 break
             try:
