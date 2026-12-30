@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ScrollView, Animated } from 'react-native';
+import { Alert, View, Text, StyleSheet, FlatList, TouchableOpacity, ScrollView, Animated } from 'react-native';
 import { colors } from '../theme/colors';
 import { useNavigation } from '@react-navigation/native';
 import { db } from '../services/DatabaseService';
@@ -66,8 +66,8 @@ export default function FleetDashboard() {
             <MaterialCommunityIcons name="truck-delivery" size={14} color={colors.textSecondary} />
             <Text style={styles.statText}>{item.trips} trips</Text>
           </View>
-          <TouchableOpacity style={styles.viewButton}>
-            <Text style={styles.viewButtonText}>View Live</Text>
+          <TouchableOpacity style={styles.viewButton} onPress={() => Alert.alert(item.name, [item.vehicle, item.status, item.lastActive, 'Simulated data'].join(' · '))}>
+            <Text style={styles.viewButtonText}>Details</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -78,8 +78,8 @@ export default function FleetDashboard() {
     <View style={styles.container}>
       <View style={styles.header}>
         <View>
-          <Text style={styles.headerTitle}>Fleet Control</Text>
-          <Text style={styles.headerSubtitle}>{drivers.length} Drivers Online</Text>
+          <Text style={styles.headerTitle}>Fleet demo</Text>
+          <Text style={styles.headerSubtitle}>{drivers.length} sample drivers</Text>
         </View>
         <TouchableOpacity 
           style={styles.profileButton}
@@ -99,8 +99,8 @@ export default function FleetDashboard() {
           <Text style={[styles.quickStatValue, { color: colors.caution }]}>{drivers.filter(d => d.status === 'CAUTION').length}</Text>
         </View>
         <View style={styles.quickStat}>
-          <Text style={styles.quickStatLabel}>Avg Fatigue</Text>
-          <Text style={[styles.quickStatValue, { color: colors.accent }]}>12%</Text>
+          <Text style={styles.quickStatLabel}>Alert</Text>
+          <Text style={[styles.quickStatValue, { color: colors.accent }]}>{drivers.filter(d => d.status === 'ALERT').length}</Text>
         </View>
       </ScrollView>
 
@@ -108,10 +108,10 @@ export default function FleetDashboard() {
         <View style={styles.alertBanner}>
           <MaterialCommunityIcons name="alert-octagon" size={24} color={colors.danger} />
           <Text style={styles.alertBannerText}>
-            Emergency: {activeAlerts[0].name} is in critical state!
+            Demo alert: {activeAlerts[0].name} is in critical state!
           </Text>
-          <TouchableOpacity style={styles.escalateButton}>
-            <Text style={styles.escalateButtonText}>Escalate</Text>
+          <TouchableOpacity style={styles.escalateButton} onPress={() => setActiveAlerts(prev => prev.slice(1))}>
+            <Text style={styles.escalateButtonText}>Dismiss</Text>
           </TouchableOpacity>
         </View>
       )}

@@ -1,72 +1,69 @@
-from collections import deque
+"""Time-based prototype rules. All timestamps come from the server's monotonic clock."""
+from math import isfinite
+from time import monotonic
+
 
 class HysteresisBuffer:
-    def __init__(self, ear_threshold=0.25, mar_threshold=0.6,
-                 frames_drowsy=15, frames_yawn=5, buffer_size=30):
-        self.ear_threshold = ear_threshold
-        self.mar_threshold = mar_threshold
-        self.frames_drowsy = frames_drowsy
-        self.frames_yawn = frames_yawn
-        
-        self.ear_buffer = deque(maxlen=buffer_size)
-        self.mar_buffer = deque(maxlen=buffer_size)
-        
-        self.drowsy_counter = 0
-        self.yawn_counter = 0
-        self.caution_counter = 0
-        
-        self.state = "ALERT"  # "ALERT" | "CAUTION" | "DROWSY"
-        self.blink_count = 0
-        self.yawn_count = 0
-        
-        self.is_blink = False
-        self.is_yawn = False
+    """Require continuous evidence. One stream owns exactly one instance."""
 
-    def update(self, ear: float, mar: float) -> str:
-        self.ear_buffer.append(ear)
-        self.mar_buffer.append(mar)
-        
-        # Blink tracking (very simplistic)
-        if ear < self.ear_threshold:
-            if not self.is_blink:
-                self.is_blink = True
+    def __init__(self, *, warning=1.0, alarm=3.0, recovery=2.0, max_gap=1.0):
+        if not (0 < warning < alarm and recovery > 0 and max_gap > 0):
+            raise ValueError("Invalid timing configuration")
+        self.warning, self.alarm = warning, alarm
+        self.recovery, self.max_gap = recovery, max_gap
+        self.blink_count = self.yawn_count = 0
+        self.latched = False
+        self.interrupt()
+
+    def interrupt(self):
+        # Missing observations cannot accumulate closure or clear a previous alarm.
+        self.last = self.closed = self.narrow = self.opened = self.yawning = None
+        self.yawn_recorded = False
+        self.state = "UNKNOWN"
+        return self.state
+
+    def update(self, ear, mar, now=None):
+        now = monotonic() if now is None else now
+        if not all(isfinite(v) for v in (now, ear, mar)) or min(ear, mar) < 0:
+            return self.interrupt()
+        if self.last is not None and not 0 < now - self.last <= self.max_gap:
+            self.interrupt()
+        self.last = now
+        if ear < 0.25:
+            if self.closed is None:
+                self.closed = now
+            if now - self.closed >= self.alarm:
+                self.latched = True
+        else:
+            if self.closed is not None and now - self.closed < self.warning:
                 self.blink_count += 1
-        else:
-            self.is_blink = False
-            
-        # Yawn tracking
-        if mar > self.mar_threshold:
-            if not self.is_yawn:
-                self.is_yawn = True
+            self.closed = None
+
+        if mar > 0.60:
+            if self.yawning is None:
+                self.yawning = now
+            if not self.yawn_recorded and now - self.yawning >= self.warning:
                 self.yawn_count += 1
-            self.yawn_counter += 1
+                self.yawn_recorded = True
         else:
-            self.is_yawn = False
-            self.yawn_counter = 0
+            self.yawning = None
+            self.yawn_recorded = False
 
-        # State machine
-        if ear < self.ear_threshold:
-            self.drowsy_counter += 1
+        if ear < 0.30:
+            self.opened = None
+            if self.narrow is None:
+                self.narrow = now
         else:
-            if self.state == "DROWSY" and ear >= 0.30:
-                self.drowsy_counter = max(0, self.drowsy_counter - 1)
-            elif self.state != "DROWSY":
-                self.drowsy_counter = 0
+            self.narrow = None
+            if self.opened is None:
+                self.opened = now
+            if now - self.opened >= self.recovery:
+                self.latched = False
 
-        if ear < 0.30 and ear >= self.ear_threshold:
-            self.caution_counter += 1
-        else:
-            if self.state != "DROWSY":
-                self.caution_counter = 0
-
-        # Transitions
-        if self.drowsy_counter >= self.frames_drowsy:
+        if self.latched:
             self.state = "DROWSY"
-        elif self.state == "DROWSY" and self.drowsy_counter <= 5: # Need to recover to reset
+        elif self.yawn_recorded or (self.narrow is not None and now - self.narrow >= self.warning):
             self.state = "CAUTION"
-        elif self.caution_counter >= 5 and self.state != "DROWSY":
-            self.state = "CAUTION"
-        elif self.state == "CAUTION" and self.caution_counter == 0 and self.drowsy_counter == 0:
+        else:
             self.state = "ALERT"
-
         return self.state

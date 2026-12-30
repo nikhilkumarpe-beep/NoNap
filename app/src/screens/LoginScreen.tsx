@@ -1,18 +1,15 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TextInput, TouchableOpacity, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
 import { colors } from '../theme/colors';
 import { useNavigation } from '@react-navigation/native';
 import { db } from '../services/DatabaseService';
 
 export default function LoginScreen() {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [isFleet, setIsFleet] = useState(false);
   const navigation = useNavigation<any>();
 
   const handleLogin = async () => {
-    // Real-world: authenticate with backend
-    await db.login(email, isFleet ? 'fleet' : 'personal');
+    await db.login('demo@localhost', isFleet ? 'fleet' : 'personal');
     
     if (isFleet) {
       navigation.navigate('FleetDashboard');
@@ -48,44 +45,12 @@ export default function LoginScreen() {
             </TouchableOpacity>
           </View>
 
-          <View style={styles.inputContainer}>
-            <Text style={styles.label}>Email Address</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Enter your email"
-              placeholderTextColor={colors.textMuted}
-              value={email}
-              onChangeText={setEmail}
-              keyboardType="email-address"
-              autoCapitalize="none"
-            />
-          </View>
-
-          <View style={styles.inputContainer}>
-            <Text style={styles.label}>Password</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Enter your password"
-              placeholderTextColor={colors.textMuted}
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-            />
-          </View>
-
+          <Text style={[styles.label, {lineHeight: 22, marginBottom: 20}]}>
+            {isFleet ? 'Explore sample drivers and acknowledge a simulated alert. No live vehicles are connected.' :
+              'With your permission, the front camera sends frames to the configured detector. Test the alarm while parked. This is a research prototype.'}
+          </Text>
           <TouchableOpacity style={styles.loginButton} onPress={handleLogin}>
-            <Text style={styles.loginButtonText}>Login</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity style={styles.forgotPassword}>
-            <Text style={styles.forgotPasswordText}>Forgot Password?</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.footer}>
-          <Text style={styles.footerText}>Don't have an account? </Text>
-          <TouchableOpacity>
-            <Text style={styles.signUpText}>Sign Up</Text>
+            <Text style={styles.loginButtonText}>{isFleet ? 'Explore fleet demo' : 'Open driver mode'}</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>

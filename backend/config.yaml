@@ -1,10 +1,12 @@
+# Reference values for pipeline/hysteresis.py
 thresholds:
   ear: 0.25
   mar: 0.6
 pipeline:
-  consecutive_frames_drowsy: 15
-  consecutive_frames_yawn: 5
-  fps_target: 33
+  warning_seconds: 1
+  alarm_seconds: 3
+  recovery_seconds: 2
+  max_gap_seconds: 1
   clahe:
     dark_threshold: 80
     moderate_threshold: 140

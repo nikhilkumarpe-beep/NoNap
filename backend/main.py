@@ -3,6 +3,7 @@
 Run from the backend directory with: python -m uvicorn main:app --host 0.0.0.0 --port 8765
 """
 import logging
+from threading import Lock
 import time
 
 import cv2
@@ -12,7 +13,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from frame_input import MAX_BYTES, MAX_PIXELS, read_frame, receive_frame
 from pipeline.alert_engine import generate_alert_payload
 from pipeline.clahe import enhance
-from pipeline.detector import FaceDetector
+from starlette.concurrency import run_in_threadpool
 from pipeline.ear_mar import calculate
 from pipeline.hysteresis import HysteresisBuffer
 from pipeline.vit_analyzer import ViTAnalyzer
@@ -29,6 +30,7 @@ detector_error = None
 def load_models():
     global detector, detector_error
     try:
+        from pipeline.detector import FaceDetector
         detector = FaceDetector()
         detector_error = None
     except Exception as exc:
@@ -54,12 +56,39 @@ def ready():
     return JSONResponse(health(), status_code=200 if detector is not None else 503)
 
 
+# The shared model is not reentrant. Do not queue a backlog of stale frames.
+model_lock = Lock()
+
+
+def inspect_frame(message):
+    raw = read_frame(message)
+    if detector is None:
+        return None, "Detector unavailable"
+    if not model_lock.acquire(blocking=False):
+        return None, "Detector busy"
+    try:
+        frame = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if frame is None:
+            return None, "Invalid image frame"
+        enhanced, lighting = enhance(frame)
+        faces = detector.detect(enhanced)
+        if not faces:
+            return None, "No face detected"
+        if len(faces) != 1:
+            return None, "Multiple faces detected"
+        face = faces[0]
+        ear, mar = calculate(face.landmarks_68)
+        return (face, lighting, ear, mar), None
+    finally:
+        model_lock.release()
+
+
 @app.websocket("/detection")
 async def detection_socket(websocket: WebSocket):
     await websocket.accept()
     state_machine = HysteresisBuffer()
     analyzer = ViTAnalyzer()
-    previous_frame_time = time.perf_counter()
+    previous_frame_time = None
 
     try:
         while True:
@@ -67,59 +96,23 @@ async def detection_socket(websocket: WebSocket):
             if message.get("type") == "websocket.disconnect":
                 break
             try:
-                frame_bytes = read_frame(message)
-                encoded = np.frombuffer(frame_bytes, dtype=np.uint8)
-                frame = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
-            except ValueError as exc:
-                await websocket.send_json({"state": "UNKNOWN", "error": str(exc)})
+                result, error = await run_in_threadpool(inspect_frame, message)
+            except (ValueError, cv2.error):
+                result, error = None, "Invalid frame or landmarks"
+            if result is None:
+                previous_frame_time = None
+                await websocket.send_json({
+                    "state": state_machine.interrupt(), "error": error,
+                    "ear": 0.0, "mar": 0.0, "bbox": [], "landmarks": [],
+                    "alarm_latched": state_machine.latched,
+                })
                 continue
-            except cv2.error:
-                frame = None
-            if frame is None:
-                await websocket.send_json({"state": "UNKNOWN", "error": "Invalid image frame"})
-                continue
-
-            now = time.perf_counter()
-            elapsed = now - previous_frame_time
-            fps = 1.0 / elapsed if elapsed > 0 else 0.0
+            face, lighting, ear, mar = result
+            now = time.monotonic()
+            elapsed = now - previous_frame_time if previous_frame_time is not None else 0
+            fps = 1 / elapsed if elapsed > 0 else 0
             previous_frame_time = now
-
-            enhanced_frame, lighting = enhance(frame)
-            if detector is None:
-                await websocket.send_json({
-                    "state": "UNKNOWN",
-                    "error": "Face detector is not ready. Check /health and model setup.",
-                    "ear": 0.0,
-                    "mar": 0.0,
-                    "bbox": [],
-                    "landmarks": [],
-                })
-                continue
-
-            detections = detector.detect(enhanced_frame)
-            if not detections:
-                await websocket.send_json({
-                    "state": "UNKNOWN",
-                    "ear": 0.0,
-                    "mar": 0.0,
-                    "fatigue_prob": 0.0,
-                    "bbox": [],
-                    "landmarks": [],
-                    "lighting": lighting,
-                    "fps": round(fps, 1),
-                })
-                continue
-
-            face = max(detections, key=lambda item: item.confidence)
-            try:
-                ear, mar = calculate(face.landmarks_68)
-            except ValueError:
-                await websocket.send_json({
-                    "state": "UNKNOWN", "error": "Unusable face landmarks",
-                    "bbox": [], "landmarks": [],
-                })
-                continue
-            state = state_machine.update(ear, mar)
+            state = state_machine.update(ear, mar, now)
             fatigue_prob = analyzer.analyze(face.eye_roi, face.mouth_roi, ear, mar)
             fatigue_prob = analyzer.get_final_score(fatigue_prob, ear, mar)
 
@@ -135,6 +128,8 @@ async def detection_socket(websocket: WebSocket):
                 bbox=face.bounding_box,
                 landmarks=face.landmarks_68,
             )
+            payload["alarm_latched"] = state_machine.latched
+            payload["score_source"] = "ear_mar_heuristic"
             await websocket.send_json(payload)
     except WebSocketDisconnect:
         logger.info("Detection client disconnected")

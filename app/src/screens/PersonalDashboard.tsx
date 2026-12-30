@@ -1,87 +1,112 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { Alert, AppState, View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { useDetection } from '../hooks/useDetection';
 import { colors } from '../theme/colors';
 import * as Haptics from 'expo-haptics';
 import { db } from '../services/DatabaseService';
-import { useNavigation } from '@react-navigation/native';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 
-// Fallback for modules that might not be installed yet
-let Audio: any;
-try { Audio = require('expo-av').Audio; } catch (e) {}
+import { deleteAsync } from 'expo-file-system/legacy';
+import { Audio } from 'expo-av';
+
 let MaterialCommunityIcons: any;
 try { MaterialCommunityIcons = require('@expo/vector-icons').MaterialCommunityIcons; } catch (e) {
   MaterialCommunityIcons = ({ name, size, color }: any) => <View style={{ width: size, height: size, backgroundColor: color }} />;
 }
 
 export default function PersonalDashboard() {
-  const { ear, mar, state, isConnected, sendFrame } = useDetection();
   const navigation = useNavigation<any>();
   const [permission, requestPermission] = useCameraPermissions();
-  const cameraRef = useRef<any>(null);
-  const [isProcessing, setIsProcessing] = useState(false);
+  const cameraRef = useRef<CameraView>(null);
+  const [paused, setPaused] = useState(false);
+  const [foreground, setForeground] = useState(AppState.currentState === 'active');
+  const [size, setSize] = useState<string>();
+  const [failure, setFailure] = useState('');
+  const focused = useIsFocused();
+  const active = focused && foreground && !paused && !!permission?.granted;
+  const { ear, mar, state, error, alarm_latched, isConnected, sendFrame, canSend } = useDetection(active);
+  const warning = active && (state === 'DROWSY' || alarm_latched);
+  const sound = useRef<Audio.Sound | null>(null);
 
   useEffect(() => {
-    if (!permission) {
-      requestPermission();
-    }
-  }, [permission]);
+    const listener = AppState.addEventListener('change', next => setForeground(next === 'active'));
+    return () => listener.remove();
+  }, []);
 
   useEffect(() => {
-    if (state === 'DROWSY') {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      playAlarm();
-      db.logAlert({ driverId: 'me', type: 'DROWSY' });
+    let disposed = false;
+    async function prepare() {
+      await Audio.setAudioModeAsync({playsInSilentModeIOS: true});
+      const loaded = await Audio.Sound.createAsync(require('../../assets/warning.wav'));
+      if (disposed) await loaded.sound.unloadAsync();
+      else sound.current = loaded.sound;
     }
-  }, [state]);
+    prepare().catch(() => { if (!disposed) setFailure('Audio unavailable. Check device sound.'); });
+    return () => {
+      disposed = true;
+      void sound.current?.unloadAsync().catch(() => {});
+      sound.current = null;
+    };
+  }, []);
 
-  const playAlarm = async () => {
-    if (!Audio) return;
+  useEffect(() => {
+    if (!warning) return;
+    const notify = () => {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+      void sound.current?.replayAsync().catch(() => setFailure('Audio unavailable'));
+    };
+    notify();
+    void db.logAlert({driverId: 'me', type: 'DROWSY'}).catch(() => setFailure('Log unavailable'));
+    const repeat = setInterval(notify, 2500);
+    return () => { clearInterval(repeat); void sound.current?.stopAsync().catch(() => {}); };
+  }, [warning]);
+
+  const prepareCamera = async () => {
     try {
-      // NOTE: alarm.mp3 is currently missing from assets. 
-      // Commenting out to prevent build errors.
-      /*
-      const alarmAsset = require('../../assets/alarm.mp3');
-      const { sound } = await Audio.Sound.createAsync(alarmAsset);
-      await sound.playAsync();
-      setTimeout(() => { sound.unloadAsync(); }, 3000);
-      */
-      console.log("DROWSY ALERT: Alarm sound would play here (asset missing)");
-    } catch (error) {
-      console.log("Alarm sound failed to load", error);
-    }
+      const options = await cameraRef.current?.getAvailablePictureSizesAsync();
+      const pixels = (value: string) => {
+        const [w,h] = value.split('x').map(Number);
+        return w*h;
+      };
+      const sizes = options?.filter(x => pixels(x) > 0 && pixels(x) <= 2560*1440);
+      const best = sizes?.sort((a,b) => Math.abs(pixels(a)-640*480)-Math.abs(pixels(b)-640*480))[0];
+      setSize(best || 'default');
+    } catch { setSize('default'); }
   };
 
-  // Real-time processing loop
   useEffect(() => {
-    if (!isConnected || !permission?.granted) return;
-
-    const interval = setInterval(async () => {
-      if (cameraRef.current && !isProcessing) {
-        setIsProcessing(true);
-        try {
-          const photo = await cameraRef.current.takePictureAsync({
-            quality: 0.3,
-            base64: true,
-            skipProcessing: true,
-          });
-
-          if (photo.base64) {
-            sendFrame(photo.base64);
+    if (!active || !isConnected || !size) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function capture() {
+      if (cancelled) return;
+      try {
+        if (canSend() && cameraRef.current) {
+          const image = await cameraRef.current.takePictureAsync({ quality: 0.35, base64: true });
+          try {
+            if (!cancelled && image?.base64) sendFrame(image.base64);
+          } finally {
+            if (image?.uri.startsWith('file://')) await deleteAsync(image.uri, {idempotent: true});
           }
-        } catch (e) {
-          console.log("Processing error", e);
-        } finally {
-          setIsProcessing(false);
         }
+      } catch {
+        if (!cancelled) setFailure('Camera unavailable. Pause and resume to retry.');
       }
-    }, 200); // 5 FPS for mobile to balance performance
+      if (!cancelled) timer = setTimeout(capture, 200);
+    }
+    void capture();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [active, isConnected, size, canSend, sendFrame]);
 
-    return () => clearInterval(interval);
-  }, [isConnected, permission]);
-
-  const statusColor = state === 'ALERT' ? colors.success : state === 'CAUTION' ? colors.caution : colors.danger;
+  const testAlarm = async () => {
+    try {
+      if (!sound.current) throw Error();
+      await sound.current.replayAsync();
+    } catch { Alert.alert('Sound unavailable', 'Check audio output and retry before monitoring.'); }
+  };
+  const label = paused ? 'PAUSED' : state === 'UNKNOWN' ? 'NO READING' : state;
+  const statusColor = paused || state === 'UNKNOWN' ? colors.textSecondary : state === 'ALERT' ? colors.success : state === 'CAUTION' ? colors.caution : colors.danger;
 
   // SAFE MODE: Use standard View instead of Animated.View to bypass NativeWorklets error
   const containerStyle = [
@@ -99,18 +124,23 @@ export default function PersonalDashboard() {
         <Text style={styles.headerTitle}>Driver Mode</Text>
         <View style={styles.statusContainer}>
           <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
-          <Text style={styles.statusText}>{state}</Text>
+          <Text style={styles.statusText}>{label}</Text>
         </View>
       </View>
 
       {/* Camera View */}
       <View style={styles.cameraPlaceholder}>
-        {permission?.granted ? (
+        {active ? (
           <CameraView 
             ref={cameraRef}
             style={StyleSheet.absoluteFill} 
+            onCameraReady={prepareCamera}
+            onMountError={() => setFailure('Camera failed to start')}
+            pictureSize={size === 'default' ? undefined : size}
             facing="front"
           />
+        ) : permission?.granted ? (
+          <Text style={styles.cameraText}>Camera paused</Text>
         ) : (
           <View style={styles.permissionContainer}>
             <Text style={styles.cameraText}>Camera Permission Required</Text>
@@ -120,36 +150,36 @@ export default function PersonalDashboard() {
           </View>
         )}
         <View style={styles.overlayInfo}>
-           <Text style={{color: colors.textSecondary}}>{isConnected ? "Connected to Backend" : "Connecting..."}</Text>
+           <Text style={{color: colors.textSecondary}}>{!active ? "Monitoring off" : failure || (!isConnected ? "Reconnecting to detector…" : error || (state === "UNKNOWN" ? "Waiting for camera" : "Detector connected"))}</Text>
         </View>
       </View>
 
       {/* Metrics */}
       <View style={styles.metricsContainer}>
         <View style={styles.metricBox}>
-          <Text style={styles.metricLabel}>EAR</Text>
-          <Text style={[styles.metricValue, { color: colors.chartEAR }]}>{ear.toFixed(3)}</Text>
+          <Text style={styles.metricLabel}>Eye ratio (EAR)</Text>
+          <Text style={[styles.metricValue, { color: colors.chartEAR }]}>{state === 'UNKNOWN' ? '—' : ear.toFixed(3)}</Text>
         </View>
         <View style={styles.metricBox}>
-          <Text style={styles.metricLabel}>MAR</Text>
-          <Text style={[styles.metricValue, { color: colors.chartMAR }]}>{mar.toFixed(3)}</Text>
+          <Text style={styles.metricLabel}>Mouth ratio (MAR)</Text>
+          <Text style={[styles.metricValue, { color: colors.chartMAR }]}>{state === 'UNKNOWN' ? '—' : mar.toFixed(3)}</Text>
         </View>
       </View>
 
       {/* Settings / Actions */}
       <View style={styles.footer}>
-        <TouchableOpacity style={styles.button}>
-          <Text style={styles.buttonText}>Settings</Text>
+        <TouchableOpacity style={styles.button} onPress={() => {setFailure(''); setSize(undefined); setPaused(!paused);}}>
+          <Text style={styles.buttonText}>{paused ? 'Resume' : 'Pause'}</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={[styles.button, styles.emergencyButton]}>
-          <Text style={styles.buttonText}>Emergency</Text>
+        <TouchableOpacity style={[styles.button, styles.emergencyButton]} onPress={testAlarm}>
+          <Text style={styles.buttonText}>Test alarm</Text>
         </TouchableOpacity>
       </View>
 
-      {state === 'DROWSY' && (
-        <View style={styles.alertOverlay}>
+      {warning && (
+        <View style={styles.alertOverlay} pointerEvents="none">
           <View style={styles.alertBox}>
-            <Text style={styles.alertText}>DROWSY</Text>
+            <Text style={styles.alertText}>{state === 'UNKNOWN' ? 'CHECK CAMERA' : 'DROWSY'}</Text>
             <Text style={styles.alertSubtext}>PULL OVER SAFELY</Text>
           </View>
         </View>

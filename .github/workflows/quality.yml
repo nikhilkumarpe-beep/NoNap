@@ -14,14 +14,15 @@ jobs:
           python-version: "3.11"
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
       - name: Check Python syntax
         run: python -m compileall -q backend
       - name: Test camera input and session cleanup
         working-directory: backend
         run: |
           python -m pip install "$(grep '^Pillow==' requirements.txt)"
-          python -m unittest -v test_frame_input test_landmarks
+          python -m pip install "numpy<2" "opencv-python-headless==4.9.0.80" fastapi httpx
+          python -m unittest discover -v
       - name: Check launcher syntax
         run: for script in *.sh scripts/*.sh; do bash -n "$script" || exit 1; done
       - name: Check Expo startup and backend cleanup
@@ -29,3 +30,8 @@ jobs:
       - name: Install mobile dependencies
         working-directory: app
         run: npm ci --legacy-peer-deps
+      - name: Type check and export Android bundle
+        working-directory: app
+        run: |
+          npx tsc --noEmit
+          npx expo export --platform android --max-workers 2

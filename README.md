@@ -133,3 +133,13 @@ This repository is a fork of [priyadharshiniep05/NoNap](https://github.com/priya
 ### Inference readiness and input limits
 
 Use GET `/ready` for readiness (503 until the face detector loads). GET `/health` remains available for diagnostics. Neither endpoint certifies detection accuracy. The WebSocket accepts JPEG bytes or a JSON frame containing base64 JPEG, up to 2 MiB decoded file size and 3,686,400 pixels. Each message must end at the JPEG end marker. Rejected frames return UNKNOWN. The server closes idle cameras after 30 seconds without a message (code 1001). Reconnect when capture resumes. Set a transport limit too, for example `--ws-max-size 3000000` with Uvicorn's websockets backend. From backend, run `python -m unittest test_frame_input test_landmarks` with Pillow installed. These checks do not exercise model weights or the camera.
+
+## Testing the driver prototype
+
+Open driver mode while parked, grant camera permission and use **Test alarm** to check the device speaker. Use **Pause** to stop the camera and socket. The mobile capture loop waits for a reply before sending another image. On native devices it removes each temporary photo after capture. A missed response clears stale readings and triggers reconnection. The app keeps up to 100 recent alert entries locally. The fleet screen uses fictional drivers.
+
+Set `EXPO_PUBLIC_DETECTION_URL` to a trusted WebSocket endpoint such as `wss://your-host.example/detection` before starting Expo. The default local development connection uses unencrypted WebSockets. Keep it on a trusted private network. The service has no built-in user authentication. Do not expose it directly to the public internet.
+
+The prototype uses elapsed time measured at the server. Narrow eyes or a sustained mouth opening can trigger caution after one second. Low eye aspect ratio for three seconds triggers the alarm. Clearing a latched warning requires two seconds of observed recovery. Interrupted observations and gaps longer than a second break timing continuity. A new connection starts a new session. These are engineering defaults, not validated medical thresholds. Missing or multiple faces return UNKNOWN. The detector handles one inference at a time and reports busy instead of accumulating stale frames.
+
+Run `python -m unittest discover -v` in backend with the CI test dependencies. Stream tests use real JPEG decoding and synthetic face results. They cover the transport and decision rules, not detection accuracy. In app, run `npx tsc --noEmit` and `npx expo export --platform android`. Verify camera orientation, speaker volume, vibration, reconnection and background behaviour on a physical phone before a demonstration.

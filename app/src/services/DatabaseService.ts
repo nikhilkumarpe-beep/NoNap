@@ -1,26 +1,4 @@
-// Fallback for AsyncStorage if the module is not yet installed
-// This allows the app to run in Expo Go even if the package is missing.
-
-let AsyncStorage: any = {
-  getItem: async (key: string) => null,
-  setItem: async (key: string, value: string) => {},
-  removeItem: async (key: string) => {},
-};
-
-try {
-  // Try to require the real AsyncStorage if available
-  AsyncStorage = require('@react-native-async-storage/async-storage').default;
-} catch (e) {
-  console.warn('AsyncStorage module not found, using in-memory mock. Run "npx expo install @react-native-async-storage/async-storage" to fix.');
-  
-  // Simple in-memory fallback
-  const _storage: Record<string, string> = {};
-  AsyncStorage = {
-    getItem: async (key: string) => _storage[key] || null,
-    setItem: async (key: string, value: string) => { _storage[key] = value; },
-    removeItem: async (key: string) => { delete _storage[key]; },
-  };
-}
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export interface UserProfile {
   id: string;
@@ -64,10 +42,10 @@ class DatabaseService {
       timestamp: new Date().toISOString(),
     };
 
-    console.log('🚨 ALERT LOGGED:', newAlert);
+
 
     const existingAlerts = await this.getAlerts();
-    await AsyncStorage.setItem(this.ALERTS_KEY, JSON.stringify([newAlert, ...existingAlerts]));
+    await AsyncStorage.setItem(this.ALERTS_KEY, JSON.stringify([newAlert, ...existingAlerts.slice(0, 99)]));
   }
 
   async getAlerts(): Promise<AlertLog[]> {
