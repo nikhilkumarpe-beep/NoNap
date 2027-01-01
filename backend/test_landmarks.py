@@ -30,3 +30,12 @@ class LandmarkTests(unittest.TestCase):
         self.points[62] = (float("nan"), 0)
         with self.assertRaises(ValueError):
             calculate(self.points)
+
+    def test_invalid_unused_overlay_points(self):
+        for point in ((float("inf"), 0), (0, float("nan")), (1,), (1, 2, 3),
+                      ("not-a-number", 0), None):
+            with self.subTest(point=point):
+                points = self.points.copy()
+                points[0] = point
+                with self.assertRaises(ValueError):
+                    calculate(points)
